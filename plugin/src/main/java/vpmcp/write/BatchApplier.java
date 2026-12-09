@@ -206,6 +206,9 @@ public final class BatchApplier {
 
     private static JsonObject connect(State state, JsonObject op, String id, List<Compensation> compensations) {
         IDiagramUIModel diagram = requireDiagram(state, op.get("diagram"));
+        // VP builds association ends lazily, on the open diagram. Without this the
+        // ends can come back null and every requested link-end property is lost.
+        state.diagrams.openDiagram(diagram);
         String relType = op.get("rel_type").getAsString();
         Endpoint from = requireEndpoint(state, op.get("from"));
         Endpoint to = requireEndpoint(state, op.get("to"));
@@ -253,8 +256,8 @@ public final class BatchApplier {
     /**
      * Relationship-end properties set right after the connector exists:
      * multiplicities for both ER keys and UML associations, navigability for
-     * associations, identifying for foreign keys. A missing end means VP did
-     * not build one; the property is then absent from the entry.
+     * associations, identifying for foreign keys. When an end cannot carry a
+     * requested property it is reported in skipped_fields, never dropped.
      */
     private static void applyLinkEnds(IModelElement relModel, JsonObject op, JsonObject entry) {
         if (relModel instanceof com.vp.plugin.model.IDBForeignKey) {
@@ -280,14 +283,48 @@ public final class BatchApplier {
         if (relModel instanceof com.vp.plugin.model.IEndRelationship) {
             com.vp.plugin.model.IEndRelationship ends =
                     (com.vp.plugin.model.IEndRelationship) relModel;
-            applyAssociationEnd(ends.getFromEnd(), op, "from", entry);
-            applyAssociationEnd(ends.getToEnd(), op, "to", entry);
+            JsonArray skipped = new JsonArray();
+            applyAssociationEnd(ends.getFromEnd(), op, "from", entry, skipped);
+            applyAssociationEnd(ends.getToEnd(), op, "to", entry, skipped);
+            if (!skipped.isEmpty()) {
+                // An end property the caller asked for was not applied; say so
+                // instead of dropping it (same convention as update_member).
+                entry.add("skipped_fields", skipped);
+            }
         }
     }
 
+    /**
+     * End fields the caller asked for, in reporting order. A relationship whose
+     * ends are not {@code IAssociationEnd} (messages, transitions) has no
+     * multiplicity/aggregation/navigability at all, so these are reported back.
+     */
+    public static JsonArray requestedEndFields(JsonObject op, String prefix) {
+        JsonArray requested = new JsonArray();
+        for (String field : new String[] {prefix + "_multiplicity", prefix + "_aggregation",
+                prefix + "_navigable"}) {
+            JsonElement value = op.get(field);
+            if (value != null && !value.isJsonNull()) {
+                requested.add(field);
+            }
+        }
+        // identifying is a ForeignKey property, not tied to one end, but it is still
+        // an end property the caller asked for and we could not apply.
+        if ("from".equals(prefix)) {
+            JsonElement identifying = op.get("identifying");
+            if (identifying != null && !identifying.isJsonNull()) {
+                requested.add("identifying");
+            }
+        }
+        return requested;
+    }
+
     private static void applyAssociationEnd(com.vp.plugin.model.IRelationshipEnd end, JsonObject op,
-            String prefix, JsonObject entry) {
+            String prefix, JsonObject entry, JsonArray skipped) {
         if (!(end instanceof com.vp.plugin.model.IAssociationEnd)) {
+            for (JsonElement field : requestedEndFields(op, prefix)) {
+                skipped.add(field);
+            }
             return;
         }
         com.vp.plugin.model.IAssociationEnd associationEnd =
