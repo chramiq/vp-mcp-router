@@ -28,3 +28,4 @@
 | [0024](0024-keys-and-ends.md) | Keys and relationship ends (PK/unique, multiplicities, FKs) | accepted |
 | [0025](0025-open-diagram.md) | open_diagram (bring a diagram to the front) | accepted |
 | [0026](0026-association-aggregations.md) | Association aggregation fields | accepted |
+| [0029](0029-caller-chosen-shape.md) | `shape` on create_element/connect routes to VP shape-first creation | accepted |

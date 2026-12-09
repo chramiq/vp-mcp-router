@@ -824,4 +824,71 @@ class PlanValidatorTest {
     private JsonArray parse(String raw) {
         return JsonParser.parseString(raw).getAsJsonArray();
     }
+
+    @Test
+    void callerChosenShapeIsPlannedAndMarkedUnverified() {
+        JsonObject result = PlanValidator.validate(project, parse("["
+                + "{\"id\":\"i\",\"op\":\"create_element\",\"diagram\":\"d1\","
+                + " \"model_type\":\"Component\",\"name\":\"IPublicAPI\",\"shape\":\"ComponentInterface\"}]"));
+
+        assertTrue(result.get("valid").getAsBoolean(), result.toString());
+        com.google.gson.JsonObject shapeEntry = result.getAsJsonArray("plan").get(0).getAsJsonObject();
+        assertTrue(shapeEntry.get("summary").getAsString().contains("ComponentInterface"),
+                "the plan must name the shape the caller asked for: " + shapeEntry);
+        assertTrue(shapeEntry.get("unverified").getAsBoolean(),
+                "VP may veto an unlisted shape, so the entry cannot claim exactness: " + shapeEntry);
+    }
+
+    @Test
+    void blankShapeIsRejected() {
+        JsonObject result = PlanValidator.validate(project, parse("["
+                + "{\"id\":\"i\",\"op\":\"create_element\",\"diagram\":\"d1\","
+                + " \"model_type\":\"Component\",\"name\":\"IPublicAPI\",\"shape\":\"  \"}]"));
+
+        assertFalse(result.get("valid").getAsBoolean());
+        assertTrue(result.toString().contains("must name a VP shape"), result.toString());
+    }
+
+    @Test
+    void typedConnectorShapeIsPlannedSeparatelyFromRelType() {
+        JsonObject result = PlanValidator.validate(project, parse("["
+                + "{\"id\":\"i\",\"op\":\"create_element\",\"diagram\":\"d1\","
+                + " \"model_type\":\"Component\",\"name\":\"IPublicAPI\"},"
+                + "{\"id\":\"r\",\"op\":\"connect\",\"diagram\":\"d1\",\"rel_type\":\"Dependency\","
+                + " \"from\":\"v9\",\"to\":{\"ref\":\"i\"},\"shape\":\"ProvidedInterface\"}]"));
+
+        assertTrue(result.get("valid").getAsBoolean(), result.toString());
+        com.google.gson.JsonObject typed = result.getAsJsonArray("plan").get(1).getAsJsonObject();
+        assertTrue(typed.get("summary").getAsString().contains("ProvidedInterface"),
+                "the plan must say which connector shape VP will be asked for: " + typed);
+        assertTrue(typed.get("unverified").getAsBoolean());
+    }
+
+    @Test
+    void shapeAloneIsEnoughForAConnector() {
+        JsonObject result = PlanValidator.validate(project, parse("["
+                + "{\"id\":\"i\",\"op\":\"create_element\",\"diagram\":\"d1\","
+                + " \"model_type\":\"Component\",\"name\":\"IPublicAPI\"},"
+                + "{\"id\":\"r\",\"op\":\"connect\",\"diagram\":\"d1\","
+                + " \"from\":\"v9\",\"to\":{\"ref\":\"i\"},\"shape\":\"Realization\"}]"));
+
+        assertTrue(result.get("valid").getAsBoolean(), result.toString());
+        assertTrue(result.getAsJsonArray("plan").toString().contains("Realization from"),
+                "a named shape supplies its own model, so rel_type is not required");
+    }
+
+    @Test
+    void endFieldsAreRejectedWhenAShapeCarriesTheConnector() {
+        JsonObject result = PlanValidator.validate(project, parse("["
+                + "{\"id\":\"i\",\"op\":\"create_element\",\"diagram\":\"d1\","
+                + " \"model_type\":\"Component\",\"name\":\"IPublicAPI\"},"
+                + "{\"id\":\"r\",\"op\":\"connect\",\"diagram\":\"d1\","
+                + " \"from\":\"v9\",\"to\":{\"ref\":\"i\"},\"shape\":\"Realization\","
+                + " \"from_multiplicity\":\"1\"}]"));
+
+        assertFalse(result.get("valid").getAsBoolean());
+        assertTrue(result.toString().contains("carries no link ends"),
+                "a shape connector has no ends, so the request must not pass silently: "
+                        + result);
+    }
 }
