@@ -182,6 +182,7 @@ public final class BatchApplier {
         int gw = number(op, "width", 80);
         int gh = number(op, "height", 40);
         view.setBounds(gx, gy, gw, gh);
+        settleCaption(view);
         if (modelType.equals("Actor")) {
             int[] caption = actorCaptionBounds(gx, gy, gw, gh);
             view.getCaptionUIModel().setBounds(caption[0], caption[1], caption[2], caption[3]);
@@ -234,6 +235,9 @@ public final class BatchApplier {
 
     private static JsonObject connect(State state, JsonObject op, String id, List<Compensation> compensations) {
         IDiagramUIModel diagram = requireDiagram(state, op.get("diagram"));
+        // VP builds association ends lazily, on the open diagram. Without this the
+        // ends can come back null and every requested link-end property is lost.
+        state.diagrams.openDiagram(diagram);
         String shapeField = stringField(op, "shape");
         // A named shape carries its own model; rel_type is then unused.
         String relType = shapeField == null ? op.get("rel_type").getAsString() : null;
@@ -274,11 +278,15 @@ public final class BatchApplier {
                 throw new IllegalStateException("VP refused to place a " + relType + " connector");
             }
         }
-        if (op.has("name") && op.get("name").isJsonPrimitive()) {
+        boolean named = op.has("name") && op.get("name").isJsonPrimitive();
+        if (named) {
             relModel.setName(op.get("name").getAsString());
         }
         pinMember(connector, op.get("from_member"), true);
         pinMember(connector, op.get("to_member"), false);
+        if (named) {
+            placeConnectorCaption(connector);
+        }
         state.views.put(id, connector);
         state.models.put(id, relModel);
         state.owners.put(connector.getId(), diagram);
@@ -293,10 +301,11 @@ public final class BatchApplier {
     /**
      * Relationship-end properties set right after the connector exists:
      * multiplicities for both ER keys and UML associations, navigability for
-     * associations, identifying for foreign keys. A missing end means VP did
-     * not build one; the property is then absent from the entry.
+     * associations, identifying for foreign keys. When an end cannot carry a
+     * requested property it is reported in skipped_fields, never dropped.
      */
-    private static void applyLinkEnds(IModelElement relModel, JsonObject op, JsonObject entry) {
+    public static void applyLinkEnds(IModelElement relModel, JsonObject op, JsonObject entry) {
+        JsonArray skipped = new JsonArray();
         if (relModel instanceof com.vp.plugin.model.IDBForeignKey) {
             com.vp.plugin.model.IDBForeignKey foreignKey =
                     (com.vp.plugin.model.IDBForeignKey) relModel;
@@ -315,19 +324,59 @@ public final class BatchApplier {
                 foreignKey.setIdentifying(identifying.getAsBoolean());
                 entry.addProperty("identifying", foreignKey.isIdentifying());
             }
-            return;
-        }
-        if (relModel instanceof com.vp.plugin.model.IEndRelationship) {
+            addRequestedFields(op, skipped, "from_aggregation", "from_navigable",
+                    "to_aggregation", "to_navigable");
+        } else if (relModel instanceof com.vp.plugin.model.IEndRelationship) {
             com.vp.plugin.model.IEndRelationship ends =
                     (com.vp.plugin.model.IEndRelationship) relModel;
-            applyAssociationEnd(ends.getFromEnd(), op, "from", entry);
-            applyAssociationEnd(ends.getToEnd(), op, "to", entry);
+            applyAssociationEnd(ends.getFromEnd(), op, "from", entry, skipped);
+            applyAssociationEnd(ends.getToEnd(), op, "to", entry, skipped);
+            addRequestedFields(op, skipped, "identifying");
+        } else {
+            for (String prefix : new String[] {"from", "to"}) {
+                for (JsonElement field : requestedEndFields(op, prefix)) {
+                    skipped.add(field);
+                }
+            }
+        }
+        if (!skipped.isEmpty()) {
+            // An end property the caller asked for was not applied; say so
+            // instead of dropping it (same convention as update_member).
+            entry.add("skipped_fields", skipped);
         }
     }
 
+    private static void addRequestedFields(JsonObject op, JsonArray fields, String... names) {
+        for (String name : names) {
+            JsonElement value = op.get(name);
+            if (value != null && !value.isJsonNull()) {
+                fields.add(name);
+            }
+        }
+    }
+
+    /**
+     * End fields the caller asked for, in reporting order. A relationship whose
+     * ends are not {@code IAssociationEnd} (messages, transitions) has no
+     * multiplicity/aggregation/navigability at all, so these are reported back.
+     */
+    public static JsonArray requestedEndFields(JsonObject op, String prefix) {
+        JsonArray requested = new JsonArray();
+        addRequestedFields(op, requested, prefix + "_multiplicity", prefix + "_aggregation",
+                prefix + "_navigable");
+        // identifying is a ForeignKey property, not tied to one end, but it is still
+        // an end property the caller asked for and we could not apply.
+        if ("from".equals(prefix)) {
+            addRequestedFields(op, requested, "identifying");
+        }
+        return requested;
+    }
+
     private static void applyAssociationEnd(com.vp.plugin.model.IRelationshipEnd end, JsonObject op,
-            String prefix, JsonObject entry) {
+            String prefix, JsonObject entry, JsonArray skipped) {
         if (!(end instanceof com.vp.plugin.model.IAssociationEnd)) {
+            addRequestedFields(op, skipped, prefix + "_multiplicity", prefix + "_aggregation",
+                    prefix + "_navigable");
             return;
         }
         com.vp.plugin.model.IAssociationEnd associationEnd =
@@ -1400,6 +1449,50 @@ public final class BatchApplier {
     /** Caption box centered inside a state/decision shape; pure geometry, no VP. */
     public static int[] insideCaptionBounds(int x, int y, int width, int height) {
         return new int[] {x + width / 2 - 40, y + height / 2 - 8, 80, 16};
+    }
+
+    /**
+     * VP sizes a caption only when its editor lays the shape out; a view created
+     * through the API keeps a 0x0 caption and renders without its name, whatever
+     * the model is called. {@code presentationOption} is not the cause — every
+     * VP-authored shape in the project reads back FOLLOW_DIAGRAM and still draws
+     * its name — so ask for a recompute and leave the look alone. Size first,
+     * then content: the other order leaves the old box in place.
+     *
+     * <p>The reset parks a flag, so a read issued in the same batch still reports
+     * 0x0; the caption is correct on the next tool request.
+     */
+    public static void settleCaption(IDiagramElement view) {
+        if (view == null) {
+            return;
+        }
+        view.resetCaptionSize();
+        view.resetCaption();
+    }
+
+    /**
+     * VP parks a new connector's label wherever the last free spot was, which for
+     * API-created links is the top-left corner of the canvas. Put it on the middle
+     * segment instead, just above the line.
+     */
+    public static void placeConnectorCaption(IDiagramElement connector) {
+        if (!(connector instanceof IConnectorUIModel)) {
+            return;
+        }
+        ICaptionUIModel caption = connector.getCaptionUIModel();
+        java.awt.Point[] points = ((IConnectorUIModel) connector).getPoints();
+        if (caption == null || points == null || points.length < 2) {
+            return;
+        }
+        // (n-1)/2 works for both parities; n/2 differs only for even n,
+        // where it selects the segment after the middle (and fails for n=2).
+        int segment = (points.length - 1) / 2;
+        int midX = (points[segment].x + points[segment + 1].x) / 2;
+        int midY = (points[segment].y + points[segment + 1].y) / 2;
+        int width = Math.max(caption.getWidth(), 120);
+        int height = Math.max(caption.getHeight(), 16);
+        caption.setSide(ICaptionUIModel.SIDE_FREEMOVE);
+        caption.setBounds(midX - width / 2, midY - height - 6, width, height);
     }
 
     /** View-first shapes for types that refuse model-first placement. */
