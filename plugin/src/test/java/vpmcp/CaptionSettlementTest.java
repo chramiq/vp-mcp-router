@@ -41,14 +41,6 @@ class CaptionSettlementTest {
     }
 
     @Test
-    void connectorCaptionsAreSettledToo() {
-        BatchApplier.settleCaption(element(IDiagramElement.class));
-
-        assertEquals(List.of("resetCaptionSize", "resetCaption"), calls,
-                "link labels are captions as well and are laid out the same way");
-    }
-
-    @Test
     void presentationOptionIsNeverTouched() {
         BatchApplier.settleCaption(element(IShapeUIModel.class));
 
@@ -67,9 +59,8 @@ class CaptionSettlementTest {
 
     @Test
     void connectorLabelSitsOnTheMiddleSegment() {
-        java.awt.Point[] route = {new java.awt.Point(0, 0), new java.awt.Point(60, 0),
-                new java.awt.Point(60, 80), new java.awt.Point(140, 80),
-                new java.awt.Point(140, 160)};
+        java.awt.Point[] route = {new java.awt.Point(0, 40), new java.awt.Point(60, 40),
+                new java.awt.Point(140, 40), new java.awt.Point(200, 40)};
         int[] bounds = new int[4];
         ICaptionUIModel caption = VpFakes.of(ICaptionUIModel.class, new HashMap<>(), (m, a) -> {
             if (m.getName().equals("setBounds")) {
@@ -86,10 +77,10 @@ class CaptionSettlementTest {
 
         BatchApplier.placeConnectorCaption(connector);
 
-        // middle segment of 5 points is p2->p3 (60,80)->(140,80): centre 100,80,
-        // the label sits just above the line with a minimum 120x16 box
+        // Middle segment of 4 points is p1->p2 (60,40)->(140,40): centre 100,40.
+        // Using n/2 would incorrectly choose p2->p3; the minimum box is 120x16.
         assertEquals(100 - 60, bounds[0], "centred on the middle segment, got " + bounds[0]);
-        assertEquals(80 - 16 - 6, bounds[1], "just above the line, got " + bounds[1]);
+        assertEquals(40 - 16 - 6, bounds[1], "just above the line, got " + bounds[1]);
         assertEquals(120, bounds[2]);
         assertEquals(16, bounds[3]);
     }

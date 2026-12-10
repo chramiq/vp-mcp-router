@@ -1400,8 +1400,8 @@ public final class BatchApplier {
         if (caption == null || points == null || points.length < 2) {
             return;
         }
-        // The middle segment of an n-point polyline is (n-1)/2, not n/2: the latter
-        // is right for even n and off by one for odd n >= 3.
+        // (n-1)/2 works for both parities; n/2 differs only for even n,
+        // where it selects the segment after the middle (and fails for n=2).
         int segment = (points.length - 1) / 2;
         int midX = (points[segment].x + points[segment + 1].x) / 2;
         int midY = (points[segment].y + points[segment + 1].y) / 2;

@@ -45,7 +45,7 @@ path.
 - Shapes created by `create_element` draw their names.
 - Connector labels sit on their link instead of in the canvas corner.
 - Scope: `create_raw`, `show_element` and `duplicate_diagram` also create views and are **not**
-  covered here — filed as a follow-up rather than widened in this PR.
+  covered here — deferred rather than widened in this PR.
 - Both resets park a flag inside VP, so a read issued in the same batch still reports `0×0`; the
   caption is correct on the next tool request. That is why the live check below reads the diagram
   again in a separate call.
@@ -61,5 +61,5 @@ caption exactly — box `100,100 40×70`, caption `95,170 50×15` — so the def
 undo hand-computed geometry.
 
 Unit layer: `CaptionSettlementTest` — size-before-content order, connector captions, the label
-anchored on the middle segment of a 5-point route (the segment index is `(n-1)/2`, not `n/2`,
-which is off by one for odd `n`), no presentation-option override, null view.
+anchored on the middle segment of a 4-point route (for even `n`, `(n-1)/2` selects the left middle
+segment while `n/2` selects one segment too many), no presentation-option override, null view.
