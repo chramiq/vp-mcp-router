@@ -159,6 +159,7 @@ public final class BatchApplier {
         int gw = number(op, "width", 80);
         int gh = number(op, "height", 40);
         view.setBounds(gx, gy, gw, gh);
+        settleCaption(view);
         if (modelType.equals("Actor")) {
             int[] caption = actorCaptionBounds(gx, gy, gw, gh);
             view.getCaptionUIModel().setBounds(caption[0], caption[1], caption[2], caption[3]);
@@ -237,11 +238,15 @@ public final class BatchApplier {
                 throw new IllegalStateException("VP refused to place a " + relType + " connector");
             }
         }
-        if (op.has("name") && op.get("name").isJsonPrimitive()) {
+        boolean named = op.has("name") && op.get("name").isJsonPrimitive();
+        if (named) {
             relModel.setName(op.get("name").getAsString());
         }
         pinMember(connector, op.get("from_member"), true);
         pinMember(connector, op.get("to_member"), false);
+        if (named) {
+            placeConnectorCaption(connector);
+        }
         state.views.put(id, connector);
         state.models.put(id, relModel);
         state.owners.put(connector.getId(), diagram);
@@ -1404,6 +1409,50 @@ public final class BatchApplier {
     /** Caption box centered inside a state/decision shape; pure geometry, no VP. */
     public static int[] insideCaptionBounds(int x, int y, int width, int height) {
         return new int[] {x + width / 2 - 40, y + height / 2 - 8, 80, 16};
+    }
+
+    /**
+     * VP sizes a caption only when its editor lays the shape out; a view created
+     * through the API keeps a 0x0 caption and renders without its name, whatever
+     * the model is called. {@code presentationOption} is not the cause — every
+     * VP-authored shape in the project reads back FOLLOW_DIAGRAM and still draws
+     * its name — so ask for a recompute and leave the look alone. Size first,
+     * then content: the other order leaves the old box in place.
+     *
+     * <p>The reset parks a flag, so a read issued in the same batch still reports
+     * 0x0; the caption is correct on the next tool request.
+     */
+    public static void settleCaption(IDiagramElement view) {
+        if (view == null) {
+            return;
+        }
+        view.resetCaptionSize();
+        view.resetCaption();
+    }
+
+    /**
+     * VP parks a new connector's label wherever the last free spot was, which for
+     * API-created links is the top-left corner of the canvas. Put it on the middle
+     * segment instead, just above the line.
+     */
+    public static void placeConnectorCaption(IDiagramElement connector) {
+        if (!(connector instanceof IConnectorUIModel)) {
+            return;
+        }
+        ICaptionUIModel caption = connector.getCaptionUIModel();
+        java.awt.Point[] points = ((IConnectorUIModel) connector).getPoints();
+        if (caption == null || points == null || points.length < 2) {
+            return;
+        }
+        // (n-1)/2 works for both parities; n/2 differs only for even n,
+        // where it selects the segment after the middle (and fails for n=2).
+        int segment = (points.length - 1) / 2;
+        int midX = (points[segment].x + points[segment + 1].x) / 2;
+        int midY = (points[segment].y + points[segment + 1].y) / 2;
+        int width = Math.max(caption.getWidth(), 120);
+        int height = Math.max(caption.getHeight(), 16);
+        caption.setSide(ICaptionUIModel.SIDE_FREEMOVE);
+        caption.setBounds(midX - width / 2, midY - height - 6, width, height);
     }
 
     /** View-first shapes for types that refuse model-first placement. */
