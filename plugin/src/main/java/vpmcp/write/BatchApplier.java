@@ -259,7 +259,8 @@ public final class BatchApplier {
      * associations, identifying for foreign keys. When an end cannot carry a
      * requested property it is reported in skipped_fields, never dropped.
      */
-    private static void applyLinkEnds(IModelElement relModel, JsonObject op, JsonObject entry) {
+    public static void applyLinkEnds(IModelElement relModel, JsonObject op, JsonObject entry) {
+        JsonArray skipped = new JsonArray();
         if (relModel instanceof com.vp.plugin.model.IDBForeignKey) {
             com.vp.plugin.model.IDBForeignKey foreignKey =
                     (com.vp.plugin.model.IDBForeignKey) relModel;
@@ -278,18 +279,33 @@ public final class BatchApplier {
                 foreignKey.setIdentifying(identifying.getAsBoolean());
                 entry.addProperty("identifying", foreignKey.isIdentifying());
             }
-            return;
-        }
-        if (relModel instanceof com.vp.plugin.model.IEndRelationship) {
+            addRequestedFields(op, skipped, "from_aggregation", "from_navigable",
+                    "to_aggregation", "to_navigable");
+        } else if (relModel instanceof com.vp.plugin.model.IEndRelationship) {
             com.vp.plugin.model.IEndRelationship ends =
                     (com.vp.plugin.model.IEndRelationship) relModel;
-            JsonArray skipped = new JsonArray();
             applyAssociationEnd(ends.getFromEnd(), op, "from", entry, skipped);
             applyAssociationEnd(ends.getToEnd(), op, "to", entry, skipped);
-            if (!skipped.isEmpty()) {
-                // An end property the caller asked for was not applied; say so
-                // instead of dropping it (same convention as update_member).
-                entry.add("skipped_fields", skipped);
+            addRequestedFields(op, skipped, "identifying");
+        } else {
+            for (String prefix : new String[] {"from", "to"}) {
+                for (JsonElement field : requestedEndFields(op, prefix)) {
+                    skipped.add(field);
+                }
+            }
+        }
+        if (!skipped.isEmpty()) {
+            // An end property the caller asked for was not applied; say so
+            // instead of dropping it (same convention as update_member).
+            entry.add("skipped_fields", skipped);
+        }
+    }
+
+    private static void addRequestedFields(JsonObject op, JsonArray fields, String... names) {
+        for (String name : names) {
+            JsonElement value = op.get(name);
+            if (value != null && !value.isJsonNull()) {
+                fields.add(name);
             }
         }
     }
@@ -301,20 +317,12 @@ public final class BatchApplier {
      */
     public static JsonArray requestedEndFields(JsonObject op, String prefix) {
         JsonArray requested = new JsonArray();
-        for (String field : new String[] {prefix + "_multiplicity", prefix + "_aggregation",
-                prefix + "_navigable"}) {
-            JsonElement value = op.get(field);
-            if (value != null && !value.isJsonNull()) {
-                requested.add(field);
-            }
-        }
+        addRequestedFields(op, requested, prefix + "_multiplicity", prefix + "_aggregation",
+                prefix + "_navigable");
         // identifying is a ForeignKey property, not tied to one end, but it is still
         // an end property the caller asked for and we could not apply.
         if ("from".equals(prefix)) {
-            JsonElement identifying = op.get("identifying");
-            if (identifying != null && !identifying.isJsonNull()) {
-                requested.add("identifying");
-            }
+            addRequestedFields(op, requested, "identifying");
         }
         return requested;
     }
@@ -322,9 +330,8 @@ public final class BatchApplier {
     private static void applyAssociationEnd(com.vp.plugin.model.IRelationshipEnd end, JsonObject op,
             String prefix, JsonObject entry, JsonArray skipped) {
         if (!(end instanceof com.vp.plugin.model.IAssociationEnd)) {
-            for (JsonElement field : requestedEndFields(op, prefix)) {
-                skipped.add(field);
-            }
+            addRequestedFields(op, skipped, prefix + "_multiplicity", prefix + "_aggregation",
+                    prefix + "_navigable");
             return;
         }
         com.vp.plugin.model.IAssociationEnd associationEnd =

@@ -5,6 +5,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.vp.plugin.model.IAssociationEnd;
+import com.vp.plugin.model.IDBForeignKey;
+import com.vp.plugin.model.IEndRelationship;
+import com.vp.plugin.model.IModelElement;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import vpmcp.write.BatchApplier;
 
@@ -56,10 +61,39 @@ class EndFieldReportingTest {
     }
 
     @Test
-    void identifyingIsReportedWithTheFromEnd() {
-        JsonObject op = op("{\"identifying\":true}");
+    void modelWithoutEndsReportsEveryRequestedField() {
+        IModelElement message = VpFakes.model("m1", "Message1", "Message");
+        JsonObject entry = new JsonObject();
 
-        assertFields(BatchApplier.requestedEndFields(op, "from"), "identifying");
-        assertFields(BatchApplier.requestedEndFields(op, "to"));
+        BatchApplier.applyLinkEnds(message, op("{\"from_multiplicity\":\"1\","
+                + "\"to_navigable\":false,\"identifying\":true}"), entry);
+
+        assertFields(entry.getAsJsonArray("skipped_fields"),
+                "from_multiplicity", "identifying", "to_navigable");
+    }
+
+    @Test
+    void foreignKeyReportsFieldsItCannotApply() {
+        IDBForeignKey foreignKey = VpFakes.of(IDBForeignKey.class, Map.of());
+        JsonObject entry = new JsonObject();
+
+        BatchApplier.applyLinkEnds(foreignKey, op("{\"from_multiplicity\":\"1\","
+                + "\"identifying\":true,\"from_aggregation\":\"shared\","
+                + "\"to_navigable\":true}"), entry);
+
+        assertFields(entry.getAsJsonArray("skipped_fields"), "from_aggregation", "to_navigable");
+    }
+
+    @Test
+    void identifyingIsReportedEvenWhenBothEndsAreAssociations() {
+        IAssociationEnd from = VpFakes.of(IAssociationEnd.class, Map.of());
+        IAssociationEnd to = VpFakes.of(IAssociationEnd.class, Map.of());
+        IEndRelationship association = VpFakes.of(IEndRelationship.class,
+                Map.of("getFromEnd", from, "getToEnd", to));
+        JsonObject entry = new JsonObject();
+
+        BatchApplier.applyLinkEnds(association, op("{\"identifying\":true}"), entry);
+
+        assertFields(entry.getAsJsonArray("skipped_fields"), "identifying");
     }
 }

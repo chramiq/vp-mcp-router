@@ -26,17 +26,15 @@ multiplicity had been written.
 
 - Multiplicities survive on every relationship whose ends are `IAssociationEnd`.
 - Where they cannot be applied the applied entry says which fields were dropped, instead of the
-  caller discovering it by reading the model back. That includes `identifying` on a relationship
-  whose ends are not association ends.
+  caller discovering it by reading the model back. That includes `identifying` on every non-FK,
+  aggregation/navigability on a ForeignKey, and all requested end fields on models without ends.
 - `openDiagram` is the same call `open_diagram` makes, so it activates the diagram's tab. In a
   batch that means one activation per `connect`; memoising it per batch is a follow-up, recorded
   rather than hidden because it is a visible side effect of this fix.
-- Scope: this reports ends of an `IEndRelationship`. A `ForeignKey` asked for aggregation or
-  navigability, and a relationship model that is not an `IEndRelationship` at all, still apply only
-  what they can — filed as a follow-up rather than widened here.
 
 ## Verification
 
-Unit layer: `EndFieldReportingTest` — order, empty case, and explicit-null versus `false`.
+Unit layer: `EndFieldReportingTest` — order, empty case, explicit-null versus `false`, models
+without ends, unsupported ForeignKey fields, and `identifying` with valid association ends.
 Live on VP 18.1, deployment diagram: an association carried `from_multiplicity = 0..1` and
 `to_multiplicity = 0..*` through apply, both echoed from the model and drawn on the canvas.
