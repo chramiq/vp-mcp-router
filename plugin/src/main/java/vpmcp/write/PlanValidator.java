@@ -182,8 +182,20 @@ public final class PlanValidator {
             errors.add(error(id, "Geometry fields x/y/width/height must be numbers."));
             return;
         }
+        String invalidShape = shapeProblem(op.get("shape"), "StructuredInterface");
+        if (invalidShape != null) {
+            errors.add(error(id, invalidShape));
+            return;
+        }
+        String shape = text(op, "shape");
         symbols.put(id, "element");
-        if (tiers.isVerifiedElement(modelType)) {
+        if (shape != null) {
+            // A caller-chosen shape may be vetoed by VP; never claim it is exact.
+            plan.add(unverifiedEntry(id, "create_element",
+                    modelType + " '" + name.trim() + "' as shape '" + shape.trim()
+                            + "' on diagram '" + diagram + "'",
+                    "remove '" + name.trim() + "' from its diagram and delete its model"));
+        } else if (tiers.isVerifiedElement(modelType)) {
             plan.add(entry(id, "create_element",
                     modelType + " '" + name.trim() + "' on diagram '" + diagram + "'",
                     "remove '" + name.trim() + "' from its diagram and delete its model"));
@@ -202,12 +214,35 @@ public final class PlanValidator {
             return;
         }
         String relType = text(op, "rel_type");
-        if (relType == null || !(tiers.isVerifiedRelationship(relType)
-                || tiers.isCreatable(relType))) {
+        String invalidShape = shapeProblem(op.get("shape"), "Realization");
+        if (invalidShape != null) {
+            errors.add(error(id, invalidShape));
+            return;
+        }
+        String shape = text(op, "shape");
+        // A named shape supplies its own model, so rel_type is optional with it.
+        boolean typeKnown = relType != null && (tiers.isVerifiedRelationship(relType)
+                || tiers.isCreatable(relType));
+        // rel_type is optional with a shape, but a value that IS given must still be real.
+        if (!typeKnown && (shape == null || relType != null)) {
             errors.add(error(id, "VP cannot create a relationship \"" + relType
                     + "\"; see the vp://schemas factory-creates resource "
                     + "(anything beyond the verified families is unverified)."));
             return;
+        }
+        if (shape != null) {
+            // A connector created from a shape carries no Association ends; asking for
+            // multiplicity there would be silently lost, so say it up front.
+            for (String field : new String[] {"from_multiplicity", "to_multiplicity",
+                    "from_aggregation", "to_aggregation", "from_navigable", "to_navigable",
+                    "identifying"}) {
+                if (op.get(field) != null && !op.get(field).isJsonNull()) {
+                    errors.add(error(id, "\"" + field + "\" needs an Association or ForeignKey; "
+                            + "a connector created from shape \"" + shape.trim()
+                            + "\" carries no link ends."));
+                    return;
+                }
+            }
         }
         String from = resolveElement(project, op.get("from"), symbols);
         String to = resolveElement(project, op.get("to"), symbols);
@@ -244,7 +279,11 @@ public final class PlanValidator {
             return;
         }
         symbols.put(id, "relationship");
-        if (tiers.isVerifiedRelationship(relType)) {
+        if (shape != null) {
+            plan.add(unverifiedEntry(id, "connect",
+                    shape.trim() + " from '" + from + "' to '" + to + "'",
+                    "remove the " + shape.trim() + " connector and delete its model"));
+        } else if (tiers.isVerifiedRelationship(relType)) {
             plan.add(entry(id, "connect", relType + " from '" + from + "' to '" + to + "'",
                     "remove the " + relType + " connector and delete its model"));
         } else {
@@ -859,6 +898,17 @@ public final class PlanValidator {
             return "\"" + field + "\" must be true or false.";
         }
         return null;
+    }
+
+    private static String shapeProblem(JsonElement value, String example) {
+        if (value == null || value.isJsonNull()) {
+            return null;
+        }
+        if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
+                && !value.getAsString().trim().isEmpty()) {
+            return null;
+        }
+        return "\"shape\" must name a VP shape type, for example \"" + example + "\".";
     }
 
     private static String text(JsonObject holder, String name) {

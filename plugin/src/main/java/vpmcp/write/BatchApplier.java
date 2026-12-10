@@ -131,23 +131,46 @@ public final class BatchApplier {
         IDiagramUIModel diagram = requireDiagram(state, op.get("diagram"));
         String modelType = op.get("model_type").getAsString();
         String name = op.get("name").getAsString().trim();
-        IModelElement model = newElement(state.factory, modelType);
-        unsyncTable(model);
-        model.setName(name);
-        IDiagramElement first = state.diagrams.createDiagramElement(diagram, model);
-        IModelElement placed = model;
-        IDiagramElement view = first;
-        if (view == null) {
-            // Some types (lifelines) refuse model-first placement; the diagram
-            // creates the view with its own model instead.
-            String shape = VIEW_FIRST_SHAPES.getOrDefault(modelType, modelType);
-            view = diagram.createDiagramElement(shape);
+        // A caller-chosen shape wins: some VP shapes are not reachable from a model
+        // type at all (an interface ball is a connector-created shape, not a model).
+        // Try it first, so a shape that brings its own model costs no throwaway one.
+        String shapeField = stringField(op, "shape");
+        IDiagramElement view = shapeField == null
+                ? null : diagram.createDiagramElement(shapeField.trim());
+        IModelElement model = null;
+        boolean viewFirst = false;
+        if (view == null && shapeField == null) {
+            model = newElement(state.factory, modelType);
+            unsyncTable(model);
+            model.setName(name);
+            view = state.diagrams.createDiagramElement(diagram, model);
             if (view == null) {
-                throw new IllegalStateException(
-                        "Cannot place \"" + modelType + "\" on this diagram.");
+                // Some types (lifelines) refuse model-first placement; the diagram
+                // creates the view with its own model instead.
+                String shape = VIEW_FIRST_SHAPES.getOrDefault(modelType, modelType);
+                view = diagram.createDiagramElement(shape);
+                viewFirst = view != null;
             }
-            if (view.getModelElement() != null) {
-                placed = view.getModelElement();
+        }
+        if (view == null) {
+            throw new IllegalStateException("Cannot place \"" + modelType + "\""
+                    + (shapeField == null ? "" : " as shape \"" + shapeField.trim() + "\"")
+                    + " on this diagram.");
+        }
+        IModelElement placed;
+        if (shapeField == null) {
+            // Model-first keeps our model; only the view-first fallback owns a
+            // different model (lifelines), whose id must be the one we report.
+            placed = placedModel(model, view, viewFirst);
+        } else {
+            placed = view.getModelElement();
+            if (placed == null) {
+                // The shape arrived without a model of its own; make one and bind it.
+                model = newElement(state.factory, modelType);
+                unsyncTable(model);
+                model.setName(name);
+                view.setModelElement(model);
+                placed = model;
             }
         }
         if (!name.equals(placed.getName())) {
@@ -173,7 +196,7 @@ public final class BatchApplier {
         final IDiagramElement target = view;
         final IModelElement kept = placed;
         compensations.add(new Compensation(id, () -> deleteView(diagram, target, kept)));
-        if (placed != model) {
+        if (model != null && placed != model) {
             dropOrphan(model);
         }
         VpLog.info("APPLY create_element id=" + id + " vp_id=" + view.getId());
@@ -197,6 +220,11 @@ public final class BatchApplier {
         }
     }
 
+    static IModelElement placedModel(IModelElement model, IDiagramElement view, boolean viewFirst) {
+        IModelElement viewModel = viewFirst ? view.getModelElement() : null;
+        return viewModel == null ? model : viewModel;
+    }
+
     private static void dropOrphan(IModelElement model) {
         try {
             model.delete();
@@ -210,12 +238,24 @@ public final class BatchApplier {
         // VP builds association ends lazily, on the open diagram. Without this the
         // ends can come back null and every requested link-end property is lost.
         state.diagrams.openDiagram(diagram);
-        String relType = op.get("rel_type").getAsString();
+        String shapeField = stringField(op, "shape");
+        // A named shape carries its own model; rel_type is then unused.
+        String relType = shapeField == null ? op.get("rel_type").getAsString() : null;
         Endpoint from = requireEndpoint(state, op.get("from"));
         Endpoint to = requireEndpoint(state, op.get("to"));
         IModelElement relModel;
         IDiagramElement connector;
-        if ("ForeignKey".equals(relType) || "DBForeignKey".equals(relType)) {
+        if (shapeField != null) {
+            // Typed overload: VP owns both the connector and its model. The only
+            // public path to connector shapes whose model differs from the link kind.
+            connector = state.diagrams.createConnector(diagram, shapeField.trim(), from.view,
+                    to.view, toPointArray(op.get("points")));
+            relModel = connector == null ? null : connector.getModelElement();
+            if (relModel == null) {
+                throw new IllegalStateException(
+                        "VP refused to place a " + shapeField.trim() + " connector");
+            }
+        } else if ("ForeignKey".equals(relType) || "DBForeignKey".equals(relType)) {
             // Model-first returns no view for ER foreign keys; the typed
             // overload creates the connector and its model together.
             connector = state.diagrams.createConnector(diagram, "DBForeignKey", from.view, to.view,

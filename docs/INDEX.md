@@ -30,3 +30,4 @@
 | [0026](0026-association-aggregations.md) | Association aggregation fields | accepted |
 | [0027](0027-caption-layout.md) | Caption layout is VP's editor pass; settle it after placement | accepted |
 | [0028](0028-lazy-association-ends.md) | Association ends are built on the open diagram; report unapplied end fields | accepted |
+| [0029](0029-caller-chosen-shape.md) | `shape` on create_element/connect routes to VP shape-first creation | accepted |
