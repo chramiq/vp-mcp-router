@@ -25,10 +25,11 @@ A caller had no way to ask for such a shape and no way to learn why it was refus
 
 ## Decision
 
-- Both ops accept an optional `shape`, passed to the shape-first calls.
+- Both ops accept an optional `shape`, passed to the shape-first calls. Existing no-shape
+  model-first placement and the LifeLine view-first fallback keep their previous behavior.
 - The view's own model wins when it has one; otherwise the model built from `model_type` is bound
   with `setModelElement`. The applied entry reports the effective `vp_id`.
-- A named shape supplies its own model, so `rel_type` becomes optional on `connect`; when it is
+- A connector shape supplies its own model, so `rel_type` becomes optional on `connect`; when it is
   given it is still validated.
 - A shape connector has no `Association` ends, so end fields (`*_multiplicity`, `*_aggregation`,
   `*_navigable`, `identifying`) are rejected when `shape` is present instead of being applied to
@@ -56,5 +57,6 @@ with its name; the same request through `model_type: "Interface"` alone was refu
 `ProvidedInterface` as a connector shape returned null and failed naming the shape;
 `ComponentInterface` placed but stayed invisible.
 
-Unit layer: `PlanValidatorTest` — shape planned and marked unverified, blank shape rejected, typed
-connector shape planned separately from `rel_type`, and shape alone accepted without `rel_type`.
+Unit layer: `PlanValidatorTest` — shape planned and marked unverified, blank/non-string shapes
+rejected, typed connector shape planned separately from `rel_type`, and shape alone accepted
+without `rel_type`. `ViewFirstPlacementTest` pins model-first versus LifeLine fallback identity.

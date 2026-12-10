@@ -182,11 +182,12 @@ public final class PlanValidator {
             errors.add(error(id, "Geometry fields x/y/width/height must be numbers."));
             return;
         }
-        String shape = text(op, "shape");
-        if (shape != null && shape.trim().isEmpty()) {
-            errors.add(error(id, "\"shape\" must name a VP shape type, for example \"ComponentInterface\"."));
+        String invalidShape = shapeProblem(op.get("shape"), "StructuredInterface");
+        if (invalidShape != null) {
+            errors.add(error(id, invalidShape));
             return;
         }
+        String shape = text(op, "shape");
         symbols.put(id, "element");
         if (shape != null) {
             // A caller-chosen shape may be vetoed by VP; never claim it is exact.
@@ -213,12 +214,12 @@ public final class PlanValidator {
             return;
         }
         String relType = text(op, "rel_type");
-        String shape = text(op, "shape");
-        if (shape != null && shape.trim().isEmpty()) {
-            errors.add(error(id, "\"shape\" must name a VP connector type, for example "
-                    + "\"Realization\"."));
+        String invalidShape = shapeProblem(op.get("shape"), "Realization");
+        if (invalidShape != null) {
+            errors.add(error(id, invalidShape));
             return;
         }
+        String shape = text(op, "shape");
         // A named shape supplies its own model, so rel_type is optional with it.
         boolean typeKnown = relType != null && (tiers.isVerifiedRelationship(relType)
                 || tiers.isCreatable(relType));
@@ -897,6 +898,17 @@ public final class PlanValidator {
             return "\"" + field + "\" must be true or false.";
         }
         return null;
+    }
+
+    private static String shapeProblem(JsonElement value, String example) {
+        if (value == null || value.isJsonNull()) {
+            return null;
+        }
+        if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
+                && !value.getAsString().trim().isEmpty()) {
+            return null;
+        }
+        return "\"shape\" must name a VP shape type, for example \"" + example + "\".";
     }
 
     private static String text(JsonObject holder, String name) {

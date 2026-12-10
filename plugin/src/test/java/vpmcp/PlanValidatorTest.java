@@ -829,11 +829,11 @@ class PlanValidatorTest {
     void callerChosenShapeIsPlannedAndMarkedUnverified() {
         JsonObject result = PlanValidator.validate(project, parse("["
                 + "{\"id\":\"i\",\"op\":\"create_element\",\"diagram\":\"d1\","
-                + " \"model_type\":\"Component\",\"name\":\"IPublicAPI\",\"shape\":\"ComponentInterface\"}]"));
+                + " \"model_type\":\"Component\",\"name\":\"IPublicAPI\",\"shape\":\"StructuredInterface\"}]"));
 
         assertTrue(result.get("valid").getAsBoolean(), result.toString());
         com.google.gson.JsonObject shapeEntry = result.getAsJsonArray("plan").get(0).getAsJsonObject();
-        assertTrue(shapeEntry.get("summary").getAsString().contains("ComponentInterface"),
+        assertTrue(shapeEntry.get("summary").getAsString().contains("StructuredInterface"),
                 "the plan must name the shape the caller asked for: " + shapeEntry);
         assertTrue(shapeEntry.get("unverified").getAsBoolean(),
                 "VP may veto an unlisted shape, so the entry cannot claim exactness: " + shapeEntry);
@@ -890,5 +890,22 @@ class PlanValidatorTest {
         assertTrue(result.toString().contains("carries no link ends"),
                 "a shape connector has no ends, so the request must not pass silently: "
                         + result);
+    }
+
+    @Test
+    void nonStringShapesAreRejected() {
+        JsonObject element = PlanValidator.validate(project, parse("["
+                + "{\"id\":\"i\",\"op\":\"create_element\",\"diagram\":\"d1\","
+                + " \"model_type\":\"Component\",\"name\":\"IPublicAPI\",\"shape\":{}}]"));
+        JsonObject connector = PlanValidator.validate(project, parse("["
+                + "{\"id\":\"i\",\"op\":\"create_element\",\"diagram\":\"d1\","
+                + " \"model_type\":\"Component\",\"name\":\"IPublicAPI\"},"
+                + "{\"id\":\"r\",\"op\":\"connect\",\"diagram\":\"d1\","
+                + " \"from\":\"v9\",\"to\":{\"ref\":\"i\"},\"shape\":5}]"));
+
+        assertFalse(element.get("valid").getAsBoolean(), element.toString());
+        assertFalse(connector.get("valid").getAsBoolean(), connector.toString());
+        assertTrue(element.toString().contains("must name a VP shape"), element.toString());
+        assertTrue(connector.toString().contains("must name a VP shape"), connector.toString());
     }
 }

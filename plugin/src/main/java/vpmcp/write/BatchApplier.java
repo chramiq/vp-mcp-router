@@ -138,6 +138,7 @@ public final class BatchApplier {
         IDiagramElement view = shapeField == null
                 ? null : diagram.createDiagramElement(shapeField.trim());
         IModelElement model = null;
+        boolean viewFirst = false;
         if (view == null && shapeField == null) {
             model = newElement(state.factory, modelType);
             unsyncTable(model);
@@ -148,6 +149,7 @@ public final class BatchApplier {
                 // creates the view with its own model instead.
                 String shape = VIEW_FIRST_SHAPES.getOrDefault(modelType, modelType);
                 view = diagram.createDiagramElement(shape);
+                viewFirst = view != null;
             }
         }
         if (view == null) {
@@ -157,10 +159,9 @@ public final class BatchApplier {
         }
         IModelElement placed;
         if (shapeField == null) {
-            // Model-first: the view is ours and VP bound the model we created. Trust
-            // that model rather than a wrapper the view may hand back — reading it
-            // here once made every node vanish.
-            placed = model;
+            // Model-first keeps our model; only the view-first fallback owns a
+            // different model (lifelines), whose id must be the one we report.
+            placed = placedModel(model, view, viewFirst);
         } else {
             placed = view.getModelElement();
             if (placed == null) {
@@ -194,6 +195,9 @@ public final class BatchApplier {
         final IDiagramElement target = view;
         final IModelElement kept = placed;
         compensations.add(new Compensation(id, () -> deleteView(diagram, target, kept)));
+        if (model != null && placed != model) {
+            dropOrphan(model);
+        }
         VpLog.info("APPLY create_element id=" + id + " vp_id=" + view.getId());
         // vp_id is the model id (the stable identity, matching create_raw);
         // view_id is what move/style/delete_element and add_member want.
@@ -212,6 +216,19 @@ public final class BatchApplier {
             com.vp.plugin.model.IDBTable table = (com.vp.plugin.model.IDBTable) model;
             table.setSyncType(com.vp.plugin.model.IDBTable.SYNC_TYPE_NOT_SYNC);
             table.setOrmSyncState(com.vp.plugin.model.IDBTable.ORM_SYNC_STATE_NOT_SYNC);
+        }
+    }
+
+    static IModelElement placedModel(IModelElement model, IDiagramElement view, boolean viewFirst) {
+        IModelElement viewModel = viewFirst ? view.getModelElement() : null;
+        return viewModel == null ? model : viewModel;
+    }
+
+    private static void dropOrphan(IModelElement model) {
+        try {
+            model.delete();
+        } catch (RuntimeException leftover) {
+            VpLog.info("ORPHAN kept: " + leftover);
         }
     }
 
